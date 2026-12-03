@@ -7,6 +7,8 @@
 //       -> 映像內 prisma migrate deploy / dist/cli/seed-defaults.js
 //       -> docker run -> 輪詢 /healthz 30 次 -> 驗 200
 //       -> 驗 GET /liff/ 為 200 HTML、GET /liff/config.json 為 200（P8.3）
+//       -> 驗遠端 MCP（以測試用隨機 MCP_API_TOKEN 啟動）：無 token 的 POST /mcp 回 401、
+//          initialize 回 200、tools/list 回 200 且列出預期的 9 個工具（確認 SDK 在 production 映像可載入）
 //       -> 驗 node 為 v24、容器以 node 使用者執行、映像不含 .env / specs / tests
 //       -> 無論成敗皆清除容器與臨時 database。
 //
@@ -34,6 +36,20 @@ const SMOKE_DB = `la_smoke_${SUFFIX}`;
 const APP_CONTAINER = `la-smoke-${SUFFIX}`;
 const HEALTHZ_ATTEMPTS = 30;
 const HEALTHZ_INTERVAL_MS = 2000;
+/** 測試用隨機 token（只存在於本次 smoke 的容器環境變數，不輸出） */
+const MCP_TOKEN = randomBytes(32).toString('hex');
+const MCP_ACCEPT = 'application/json, text/event-stream';
+const EXPECTED_MCP_TOOLS = [
+  'create_category',
+  'create_transaction',
+  'delete_category',
+  'delete_transaction',
+  'get_annual_report',
+  'get_monthly_report',
+  'list_categories',
+  'search_transactions',
+  'update_transaction',
+];
 
 const results = [];
 let dbCreated = false;
@@ -136,6 +152,8 @@ async function main() {
     'LINE_OWNER_USER_ID=U00000000000000000000000000000000',
     '-e',
     'APP_BASE_URL=http://localhost',
+    '-e',
+    `MCP_API_TOKEN=${MCP_TOKEN}`,
   ];
   const hostArgs = ['--add-host', 'host.docker.internal:host-gateway'];
 
@@ -244,6 +262,62 @@ async function main() {
     '/liff/config.json 的 liffId 為執行期 LIFF_ID',
     cfgBody.includes('1234567890-smokeliff'),
     cfgBody.slice(0, 120),
+  );
+
+  // 4c. 遠端 MCP（/mcp）：SDK 須能在 production 映像（--omit=dev）內載入
+  async function postMcp(body, token) {
+    try {
+      const res = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: MCP_ACCEPT,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        // 非 JSON：json 維持 null
+      }
+      return { status: res.status, json };
+    } catch {
+      return { status: 0, json: null };
+    }
+  }
+
+  const mcpNoToken = await postMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, null);
+  check('POST /mcp 不帶 token 回 401', mcpNoToken.status === 401, `狀態 ${mcpNoToken.status}`);
+
+  const mcpInit = await postMcp(
+    {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'image-smoke', version: '0.0.0' },
+      },
+    },
+    MCP_TOKEN,
+  );
+  const serverName = mcpInit.json?.result?.serverInfo?.name ?? '';
+  check(
+    'POST /mcp initialize 回 200',
+    mcpInit.status === 200 && serverName === 'line-accounting',
+    `狀態 ${mcpInit.status}，serverInfo.name ${serverName || '(無)'}`,
+  );
+
+  const mcpList = await postMcp({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, MCP_TOKEN);
+  const toolNames = (mcpList.json?.result?.tools ?? []).map((tool) => tool.name).sort();
+  check(
+    'POST /mcp tools/list 回 200 且列出預期的 9 個工具',
+    mcpList.status === 200 && JSON.stringify(toolNames) === JSON.stringify(EXPECTED_MCP_TOOLS),
+    `狀態 ${mcpList.status}，工具 ${toolNames.join(', ') || '(無)'}`,
   );
 
   // 5. 映像內容檢查
