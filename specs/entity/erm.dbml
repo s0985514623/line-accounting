@@ -15,6 +15,7 @@ Enum entry_type {
 Enum entry_source {
   line_text [note: 'LINE 文字訊息記帳（含選擇分類按鈕完成）']
   liff_form [note: 'LIFF 表單記帳']
+  mcp       [note: 'AI agent 透過遠端 MCP（/mcp）記帳']
 }
 
 Table categories {

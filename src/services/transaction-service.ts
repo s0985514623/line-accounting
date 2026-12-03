@@ -29,6 +29,7 @@
  * LIFF 表單 CRUD（implementation-plan P7-2、DF-3；以表單記帳 / 編輯 / 刪除 / 查詢記帳紀錄列表.feature）：
  *  失敗一律拋 DomainError，由 http error-handler 轉成 api.yml 的 Error 形狀。
  *  - createFromForm：分類存在（否則 NOT_FOUND）且帳本、收支一致（否則 CATEGORY_MISMATCH）→ 寫入（source = liff_form）。
+ *    createValidated 為同一套驗證與寫入，來源由呼叫端指定（MCP 用 source = mcp）。
  *  - updateFromForm：紀錄存在 → 分類檢查 → 全欄位更新（source 不變）；任何檢查失敗皆不寫入。
  *  - deleteFromForm：同 deleteById，不存在 → NOT_FOUND。
  *  - listByMonth：指定帳本與月份，日期新到舊、同日 id 大到小。
@@ -44,7 +45,7 @@
 import { randomBytes } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { isValidDateOnly, monthRange, todayInTaipei } from '../domain/date-utils';
-import type { EntryType, Ledger } from '../domain/enums';
+import type { EntrySource, EntryType, Ledger } from '../domain/enums';
 import { DomainError } from '../domain/errors';
 import type { PickPayload } from '../domain/postback-codec';
 import { isValidRecordId } from '../domain/record-id';
@@ -551,10 +552,21 @@ export class TransactionService {
    * LIFF 表單記帳（source = liff_form）。
    * @throws DomainError NOT_FOUND（分類不存在）、CATEGORY_MISMATCH（分類帳本或收支不符）
    */
-  async createFromForm(input: FormTransactionInput): Promise<TransactionDetail> {
+  createFromForm(input: FormTransactionInput): Promise<TransactionDetail> {
+    return this.createValidated(input, 'liff_form');
+  }
+
+  /**
+   * 以表單相同的規則新增一筆（分類存在且與帳本、收支一致），來源由呼叫端指定。
+   * @throws DomainError NOT_FOUND（分類不存在）、CATEGORY_MISMATCH（分類帳本或收支不符）
+   */
+  async createValidated(
+    input: FormTransactionInput,
+    source: EntrySource,
+  ): Promise<TransactionDetail> {
     await this.requireMatchingCategory(input.ledger, input.entryType, input.categoryId);
     try {
-      return await this.transactions.createDetailed({ ...input, source: 'liff_form' });
+      return await this.transactions.createDetailed({ ...input, source });
     } catch (error) {
       if (isForeignKeyViolation(error)) {
         throw new DomainError('NOT_FOUND', CATEGORY_NOT_FOUND_MESSAGE);

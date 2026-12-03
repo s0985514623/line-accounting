@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { isValidDateOnly } from '../domain/date-utils';
-import { ENTRY_TYPES, LEDGERS } from '../domain/enums';
+import { ENTRY_SOURCES, ENTRY_TYPES, LEDGERS } from '../domain/enums';
 import { CATEGORY_NAME_MAX_LENGTH } from '../http/schemas/category';
 import { TRANSACTION_AMOUNT_MAX, TRANSACTION_ITEM_MAX_LENGTH } from '../http/schemas/transaction';
 
@@ -13,6 +13,12 @@ export const LedgerInput = z.enum(LEDGERS).describe('帳本：personal = 個人�
 export const EntryTypeInput = z
   .enum(ENTRY_TYPES)
   .describe('收支類型：expense = 支出、income = 收入');
+
+export const EntrySourceInput = z
+  .enum(ENTRY_SOURCES)
+  .describe(
+    '記帳來源：line_text = LINE 文字訊息、liff_form = LIFF 表單、mcp = AI agent 透過 MCP 新增',
+  );
 
 /** 'YYYY-MM-DD' 且日曆上存在（Asia/Taipei 的日期）。 */
 export const DateOnlyInput = z
