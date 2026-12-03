@@ -157,6 +157,57 @@ Repository → Settings → Environments → New environment `production`
   → 預期：`✓ 已建立並設為預設選單`；手機重新打開聊天室會看到四格選單。
   改選單文字：改 `scripts/make-richmenu-image.py` → `python scripts/make-richmenu-image.py` 重產圖片 → 再跑一次上面指令。
 
+### 8. 遠端 MCP（選填；讓 AI agent 以自然語言查詢 / 修改記帳）
+
+`/mcp` 是 Streamable HTTP（stateless）的 MCP 端點，以 `Authorization: Bearer <token>` 驗證。
+`.env` 沒有設定 `MCP_API_TOKEN`（或留空）時 `/mcp` 不會掛載（回 404）。
+
+**前提**：VPS 上跑的映像必須已包含 `/mcp`，也就是加入 MCP 的分支已合併到 `main` 並由 CI 部署完成。
+舊映像即使設了 token 也不會有這個端點（下方驗證會得到 404 而不是 401）。
+
+1. 在開發機產生 token（64 個十六進位字元；至少需 32 字元、不可含空白）：
+   ```powershell
+   PS> node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+2. 寫入 VPS 的 `/opt/my-services/apps/accounting/.env`（權限維持 600），然後重建 app 容器讓新環境變數生效：
+   ```bash
+   $ sudo -u deploy vi /opt/my-services/apps/accounting/.env      # 加入一行 MCP_API_TOKEN=<token>
+   $ cd /opt/my-services/apps/accounting
+   $ sudo -u deploy env APP_IMAGE="ghcr.io/s0985514623/line-accounting:$(cat .last_good_tag)" \
+       docker compose -p accounting -f docker-compose.yml up -d --no-deps app
+   ```
+3. 在要使用的機器上以**使用者層級**註冊 MCP server（token 不要寫進 repo 或貼到聊天紀錄）：
+   ```bash
+   claude mcp add --scope user --transport http accounting https://accounting.ren-codes.com/mcp --header "Authorization: Bearer <token>"
+   ```
+   - 一定要加 `--scope user`：預設的 local scope 只在執行指令的那個專案目錄生效，而 Orca 的 agent 在各個
+     workspace / worktree 目錄執行，會找不到這個 server。
+   - **不要**用 `--scope project`：它會把設定（含 token）寫進 repo 根目錄的 `.mcp.json`，有被 commit 的風險。
+4. 驗證失敗路徑：未帶 token 應回 401（若回 404，代表映像還沒包含 `/mcp` 或 `.env` 沒設 token / 容器沒重建）。
+   ```powershell
+   PS> curl.exe -s -o NUL -w "%{http_code}`n" -X POST https://accounting.ren-codes.com/mcp
+   401
+   ```
+5. 驗證成功路徑：
+   ```powershell
+   PS> claude mcp list
+   accounting: https://accounting.ren-codes.com/mcp (HTTP) - ✓ Connected
+   PS> $h = @{ Authorization = 'Bearer <token>'; Accept = 'application/json, text/event-stream' }
+   PS> (Invoke-RestMethod -Method Post -Uri https://accounting.ren-codes.com/mcp -Headers $h `
+         -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}').result.tools.name
+   ```
+   最後一個指令應列出下方 9 個工具名稱。bash 版本：
+   ```bash
+   curl -s -X POST https://accounting.ren-codes.com/mcp \
+     -H "Authorization: Bearer <token>" -H 'Accept: application/json, text/event-stream' \
+     -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+   ```
+   在 Orca / Claude Code 對話中也可以輸入 `/mcp` 確認 accounting 為 connected。
+
+提供的工具：`list_categories`、`search_transactions`、`get_monthly_report`、`get_annual_report`（唯讀），
+`create_transaction`、`update_transaction`、`delete_transaction`、`create_category`、`delete_category`（寫入，
+`delete_transaction` 為硬刪除不可復原）。token 外洩時：換一組新 token 寫入 `.env`、重建容器，舊 token 立即失效。
+
 ---
 
 ## 首次部署

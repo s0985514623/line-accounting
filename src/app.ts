@@ -18,6 +18,7 @@ import { PostbackHandler } from './line/handlers/postback-handler';
 import { TextMessageHandler } from './line/handlers/text-message-handler';
 import { createWebhookRouter } from './line/webhook-route';
 import { createLogger } from './logging/logger';
+import { createMcpRouter } from './mcp/route';
 import type { Clock } from './ports/clock';
 import type { IdTokenVerifier } from './ports/id-token-verifier';
 import type { LineReplyGateway } from './ports/line-reply-gateway';
@@ -95,6 +96,19 @@ export function createApp(deps: AppDeps): Express {
       clock: deps.clock,
     }),
   );
+  // 遠端 MCP（/mcp）：只有設定 MCP_API_TOKEN 時才掛載，否則落到一般 404
+  if (deps.config.mcpApiToken) {
+    app.use(
+      createMcpRouter({
+        token: deps.config.mcpApiToken,
+        logger,
+        categories: services.categories,
+        transactions: services.transactions,
+        reports: services.reports,
+        clock: deps.clock,
+      }),
+    );
+  }
   app.use(
     createLiffStaticRouter({
       webDistDir: deps.webDistDir ?? DEFAULT_WEB_DIST_DIR,

@@ -168,6 +168,8 @@ export interface TestDepsOptions {
   clock?: FixedClock;
   line?: RecordingLineGateway;
   idToken?: StubIdTokenVerifier;
+  /** 設定時掛載 /mcp（Bearer token）；預設不掛載 */
+  mcpApiToken?: string;
 }
 
 export function buildTestDeps(options: TestDepsOptions) {
@@ -183,6 +185,7 @@ export function buildTestDeps(options: TestDepsOptions) {
       lineLoginChannelId: 'test-login-channel',
       appBaseUrl: 'http://localhost',
       logLevel: 'silent',
+      ...(options.mcpApiToken === undefined ? {} : { mcpApiToken: options.mcpApiToken }),
     },
   };
 }

@@ -110,6 +110,22 @@ export function resolveSummaryMonth(period: SummaryPeriod, now: Date): string {
   return period === 'this_month' ? thisMonth : previousMonth(thisMonth);
 }
 
+const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'] as const;
+
+/**
+ * 'YYYY-MM-DD' 是星期幾的中文標籤（'日'、'一' … '六'）。
+ * @throws RangeError 日期不合法
+ */
+export function weekdayLabel(date: string): string {
+  if (!isValidDateOnly(date)) {
+    throw new RangeError(`日期必須為合法的 YYYY-MM-DD：${JSON.stringify(date)}`);
+  }
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const value = new Date(0);
+  value.setUTCFullYear(year, month - 1, day);
+  return WEEKDAY_LABELS[value.getUTCDay()] as string;
+}
+
 /** 文字記帳的日期前綴（未解析成實際日期）。 */
 export type EntryDateSpec =
   | { kind: 'relative'; daysAgo: number }
