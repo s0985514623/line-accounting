@@ -9,7 +9,7 @@ export type Ledger = (typeof LEDGERS)[number];
 export const ENTRY_TYPES = ['expense', 'income'] as const;
 export type EntryType = (typeof ENTRY_TYPES)[number];
 
-export const ENTRY_SOURCES = ['line_text', 'liff_form'] as const;
+export const ENTRY_SOURCES = ['line_text', 'liff_form', 'mcp'] as const;
 export type EntrySource = (typeof ENTRY_SOURCES)[number];
 
 export const LEDGER_LABELS: Readonly<Record<Ledger, string>> = {
@@ -25,6 +25,7 @@ export const ENTRY_TYPE_LABELS: Readonly<Record<EntryType, string>> = {
 export const ENTRY_SOURCE_LABELS: Readonly<Record<EntrySource, string>> = {
   line_text: 'LINE文字',
   liff_form: 'LIFF表單',
+  mcp: 'AI（MCP）',
 };
 
 /** 型別守衛：字串是否為合法帳本值。 */

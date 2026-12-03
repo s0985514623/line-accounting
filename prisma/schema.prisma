@@ -30,6 +30,8 @@ enum EntryType {
 enum EntrySource {
   line_text
   liff_form
+  /// AI agent 透過遠端 MCP（/mcp）新增
+  mcp
 
   @@map("entry_source")
 }

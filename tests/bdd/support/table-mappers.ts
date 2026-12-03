@@ -9,7 +9,7 @@
 
 const LEDGER: Record<string, string> = { 個人: 'personal', 公司: 'company' };
 const ENTRY_TYPE: Record<string, string> = { 支出: 'expense', 收入: 'income' };
-const SOURCE: Record<string, string> = { LINE文字: 'line_text', LIFF表單: 'liff_form' };
+const SOURCE: Record<string, string> = { LINE文字: 'line_text', LIFF表單: 'liff_form', MCP: 'mcp' };
 const FALLBACK: Record<string, string> = { 是: 'true', 否: 'false' };
 
 /** `"  "`（含引號）→ 去掉引號後的字串（兩個空白）；其餘原樣。 */

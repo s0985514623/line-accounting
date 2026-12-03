@@ -544,7 +544,8 @@ components:
 
     EntrySource:
       type: string
-      enum: [line_text, liff_form]
+      enum: [line_text, liff_form, mcp]
+      description: line_text = LINE 文字訊息，liff_form = LIFF 表單，mcp = AI agent 透過遠端 MCP（/mcp）
 
     TransactionInput:
       type: object

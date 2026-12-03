@@ -153,6 +153,8 @@ export interface TransactionSearchFilter {
   keyword?: string;
   minAmount?: number;
   maxAmount?: number;
+  /** 記帳來源 */
+  source?: EntrySource;
 }
 
 /** 依收支彙總的筆數與金額。 */
@@ -192,6 +194,7 @@ function toSearchWhere(filter: TransactionSearchFilter): Prisma.TransactionWhere
   const where: Prisma.TransactionWhereInput = {};
   if (filter.ledger !== undefined) where.ledger = filter.ledger;
   if (filter.entryType !== undefined) where.entryType = filter.entryType;
+  if (filter.source !== undefined) where.source = filter.source;
   if (filter.categoryId !== undefined) where.categoryId = filter.categoryId;
   if (filter.from !== undefined || filter.to !== undefined) {
     where.occurredOn = {

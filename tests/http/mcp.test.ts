@@ -528,6 +528,27 @@ describe('search_transactions', () => {
     expect(result.totalAmount).toBe(470);
   });
 
+  it('source 篩選：查出 AI（mcp）新增的紀錄', async () => {
+    const created = await callToolOk<TransactionJson>('create_transaction', {
+      ledger: 'personal',
+      entryType: 'expense',
+      item: '便當',
+      amount: 95,
+      categoryId: 1,
+    });
+    const viaMcp = await callToolOk<SearchJson>('search_transactions', { source: 'mcp' });
+    expect(ids(viaMcp)).toEqual([created.id]);
+    expect(viaMcp.items[0]?.source).toBe('mcp');
+    const viaLiff = await callToolOk<SearchJson>('search_transactions', { source: 'liff_form' });
+    expect(ids(viaLiff)).toEqual([12, 13]);
+    const viaLine = await callToolOk<SearchJson>('search_transactions', { source: 'line_text' });
+    expect(viaLine.totalCount).toBe(3);
+  });
+
+  it('不合法的 source → isError', async () => {
+    await callToolError('search_transactions', { source: 'manual' });
+  });
+
   it('categoryId', async () => {
     const result = await callToolOk<SearchJson>('search_transactions', { categoryId: 1 });
     expect(ids(result)).toEqual([10, 14]);
@@ -643,7 +664,7 @@ describe('get_monthly_report / get_annual_report', () => {
 // ---- 寫入工具 --------------------------------------------------------------------------------
 
 describe('create_transaction', () => {
-  it('省略日期 = 今天（Asia/Taipei），source = liff_form', async () => {
+  it('省略日期 = 今天（Asia/Taipei），source = mcp', async () => {
     const created = await callToolOk<TransactionJson>('create_transaction', {
       ledger: 'personal',
       entryType: 'expense',
@@ -661,9 +682,52 @@ describe('create_transaction', () => {
       categoryName: '餐飲',
       occurredOn: '2026-11-12',
       note: null,
-      source: 'liff_form',
+      source: 'mcp',
     });
     expect(await countTransactions()).toBe(6);
+    const rows = await queryRows<{ source: string }>(
+      harness.prisma,
+      `SELECT source::text AS source FROM transactions WHERE id = ${created.id}`,
+    );
+    expect(rows[0]?.source).toBe('mcp');
+  });
+
+  it('同一個 app 內：LIFF 表單新增仍為 liff_form，MCP 新增為 mcp', async () => {
+    const body = {
+      ledger: 'personal',
+      entryType: 'expense',
+      item: '表單午餐',
+      amount: 100,
+      categoryId: 1,
+      occurredOn: '2026-11-10',
+      note: null,
+    };
+    const liff = await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${OWNER}`)
+      .send(body);
+    expect(liff.status).toBe(201);
+    expect(liff.body.source).toBe('liff_form');
+    const viaMcp = await callToolOk<TransactionJson>('create_transaction', {
+      ...body,
+      item: 'AI 午餐',
+    });
+    expect(viaMcp.source).toBe('mcp');
+  });
+
+  it('MCP 新增的紀錄以 update_transaction 修改後 source 仍為 mcp', async () => {
+    const created = await callToolOk<TransactionJson>('create_transaction', {
+      ledger: 'personal',
+      entryType: 'expense',
+      item: '咖啡',
+      amount: 60,
+      categoryId: 1,
+    });
+    const { after } = await callToolOk<{ after: TransactionJson }>('update_transaction', {
+      id: created.id,
+      amount: 65,
+    });
+    expect(after).toMatchObject({ amount: 65, source: 'mcp' });
   });
 
   it('指定日期與備註', async () => {

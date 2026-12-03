@@ -130,7 +130,7 @@ function expectTransactionShape(body: unknown): void {
     categoryId: expect.any(Number),
     categoryName: expect.any(String),
     occurredOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    source: expect.stringMatching(/^(line_text|liff_form)$/),
+    source: expect.stringMatching(/^(line_text|liff_form|mcp)$/),
   });
   const record = body as Record<string, unknown>;
   expect(Object.keys(record)).toContain('note'); // required；值可為 null
@@ -217,6 +217,37 @@ describe('[Smoke] 成功狀態碼與回應形狀', () => {
     expect(response.body.items).toHaveLength(3);
     for (const item of response.body.items) expectTransactionShape(item);
     expect(response.body.items.map((item: { id: number }) => item.id)).toEqual([10, 12, 11]);
+  });
+
+  it('GET /api/transactions 含 source = mcp 的紀錄 → 200，該筆 source 原樣回傳', async () => {
+    await insertWithIds(harness.prisma, 'transactions', [
+      {
+        id: 20,
+        ledger: 'personal',
+        entry_type: 'expense',
+        item: 'AI 午餐',
+        amount: 90,
+        category_id: 1,
+        occurred_on: '2026-11-11',
+        note: null,
+        source: 'mcp',
+      },
+    ]);
+    const response = await request(app)
+      .get('/api/transactions')
+      .query({ month: '2026-11', ledger: 'personal' })
+      .set(AUTH);
+
+    expect(response.status).toBe(200);
+    for (const item of response.body.items) expectTransactionShape(item);
+    expect(
+      response.body.items.map((item: { id: number; source: string }) => [item.id, item.source]),
+    ).toEqual([
+      [10, 'line_text'],
+      [20, 'mcp'],
+      [12, 'liff_form'],
+      [11, 'line_text'],
+    ]);
   });
 
   it('GET /api/transactions 查無資料 → 200 { items: [] }', async () => {

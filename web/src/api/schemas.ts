@@ -41,7 +41,7 @@ export const transactionSchema = z.object({
   categoryName: z.string(),
   occurredOn: z.string(),
   note: z.string().nullable(),
-  source: z.enum(['line_text', 'liff_form']),
+  source: z.enum(['line_text', 'liff_form', 'mcp']),
 });
 
 export type TTransaction = z.infer<typeof transactionSchema>;

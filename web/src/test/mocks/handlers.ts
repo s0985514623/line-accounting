@@ -37,7 +37,7 @@ export interface TransactionRow {
   categoryName: string;
   occurredOn: string;
   note: string | null;
-  source: 'line_text' | 'liff_form';
+  source: 'line_text' | 'liff_form' | 'mcp';
 }
 
 export const LIFF_ID = '1234567890-testliff';

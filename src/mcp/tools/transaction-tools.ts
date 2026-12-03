@@ -14,6 +14,7 @@ import {
 import {
   AmountInput,
   DateOnlyInput,
+  EntrySourceInput,
   EntryTypeInput,
   ItemInput,
   LedgerInput,
@@ -26,7 +27,7 @@ import { runTool } from '../tool-result';
 import type { McpToolDeps } from './deps';
 
 const TRANSACTION_FIELDS_DOC =
-  '每筆紀錄含 id、ledger（帳本）、entryType（收支）、item（項目）、amount（金額）、categoryId、categoryName（分類名稱）、occurredOn（日期 YYYY-MM-DD）、note（備註）、source（來源）。';
+  '每筆紀錄含 id、ledger（帳本）、entryType（收支）、item（項目）、amount（金額）、categoryId、categoryName（分類名稱）、occurredOn（日期 YYYY-MM-DD）、note（備註）、source（來源：line_text = LINE 文字訊息、liff_form = LIFF 表單、mcp = AI 透過本工具新增）。';
 
 export function registerTransactionTools(server: McpServer, deps: McpToolDeps): void {
   server.registerTool(
@@ -39,6 +40,7 @@ export function registerTransactionTools(server: McpServer, deps: McpToolDeps): 
         '- ledger：帳本；省略 = 同時查 personal 與 company 兩個帳本（每筆都有 ledger 欄位可區分）',
         '- entryType：收支類型；categoryId：分類 id（先用 list_categories 查）',
         '- keyword：關鍵字，不分大小寫比對「項目」或「備註」的部分文字',
+        '- source：記帳來源；例如「哪些是 AI 記的」用 source = mcp',
         '- minAmount / maxAmount：金額範圍，兩者皆含邊界；「超過 N 元」請用 minAmount = N + 1，「低於 N 元」請用 maxAmount = N - 1',
         `- limit：最多回傳幾筆，預設 ${SEARCH_DEFAULT_LIMIT}、上限 ${SEARCH_MAX_LIMIT}`,
         `回傳 items（${TRANSACTION_FIELDS_DOC}）；`,
@@ -64,6 +66,7 @@ export function registerTransactionTools(server: McpServer, deps: McpToolDeps): 
           .max(50)
           .optional()
           .describe('關鍵字（不分大小寫，比對項目或備註）'),
+        source: EntrySourceInput.optional(),
         minAmount: z
           .number()
           .int()
@@ -114,7 +117,7 @@ export function registerTransactionTools(server: McpServer, deps: McpToolDeps): 
     {
       title: '新增記帳',
       description: [
-        '新增一筆記帳紀錄（收入或支出）。',
+        '新增一筆記帳紀錄（收入或支出），來源記為 mcp（與 LINE、LIFF 新增的紀錄可區分）。',
         '參數：ledger（帳本）、entryType（收支）、item（項目）、amount（金額）、categoryId（分類 id，',
         '必須屬於同一帳本與收支類型，請先用 list_categories 查詢）、occurredOn（日期 YYYY-MM-DD，省略 = 今天，',
         'Asia/Taipei）、note（備註，選填）。',
@@ -133,11 +136,14 @@ export function registerTransactionTools(server: McpServer, deps: McpToolDeps): 
     },
     ({ occurredOn, note, ...rest }) =>
       runTool(deps.logger, 'create_transaction', async () => {
-        const created = await deps.transactions.createFromForm({
-          ...rest,
-          occurredOn: occurredOn ?? todayInTaipei(deps.clock.now()),
-          note: normalizeNote(note),
-        });
+        const created = await deps.transactions.createValidated(
+          {
+            ...rest,
+            occurredOn: occurredOn ?? todayInTaipei(deps.clock.now()),
+            note: normalizeNote(note),
+          },
+          'mcp',
+        );
         return toTransactionDto(created);
       }),
   );
@@ -151,7 +157,7 @@ export function registerTransactionTools(server: McpServer, deps: McpToolDeps): 
         '可改：ledger、entryType、item、amount、categoryId、occurredOn（YYYY-MM-DD）、note（傳 null 或空字串 = 清除備註）。',
         '改了 ledger 或 entryType 時，分類也必須屬於新的帳本與收支，通常需要一併傳入新的 categoryId，',
         '否則會回 CATEGORY_MISMATCH 且不寫入任何變更。',
-        '請先用 search_transactions 確認 id。回傳 before（修改前）與 after（修改後）。',
+        '來源（source）不可修改，維持原值。請先用 search_transactions 確認 id。回傳 before（修改前）與 after（修改後）。',
       ].join('\n'),
       inputSchema: {
         id: RecordIdInput.describe('要修改的記帳紀錄 id'),
