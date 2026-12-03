@@ -26,7 +26,23 @@ import {
   previousMonth,
   resolveSummaryMonth,
   todayInTaipei,
+  weekdayLabel,
 } from '../../../src/domain/date-utils';
+
+describe('weekdayLabel', () => {
+  it.each([
+    ['2026-11-12', '四'],
+    ['2026-12-02', '三'],
+    ['2027-01-03', '日'],
+    ['2024-02-29', '四'],
+  ])('%s → 星期%s', (date, label) => {
+    expect(weekdayLabel(date)).toBe(label);
+  });
+
+  it.each(['2026-02-30', '2026-1-1', ''])('不合法日期 %j → RangeError', (date) => {
+    expect(() => weekdayLabel(date)).toThrow(RangeError);
+  });
+});
 
 describe('[Smoke] 月份工具：規格範例', () => {
   it('2026-11 → 上月 2026-10、區間 [2026-11-01, 2026-12-01)', () => {

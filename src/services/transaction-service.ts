@@ -33,10 +33,17 @@
  *  - deleteFromForm：同 deleteById，不存在 → NOT_FOUND。
  *  - listByMonth：指定帳本與月份，日期新到舊、同日 id 大到小。
  *  - 檢查後才被併發刪除：分類（FK P2003）/ 紀錄（P2025）→ NOT_FOUND。
+ *
+ * 遠端 MCP（src/mcp/）用：
+ *  - search：彈性條件查詢（日期、帳本、收支、分類、關鍵字、金額範圍），回傳最多 limit 筆與完整統計
+ *    （總計、依收支、依分類；皆由資料庫聚合，不受 limit 影響）。
+ *  - getDetailById：取單筆完整紀錄，不存在 → NOT_FOUND。
+ *  - updatePartial：讀出現有紀錄 → 合併 patch → 走 updateFromForm 的同一套驗證；回傳變更前後。
+ *  - deleteDetailed：硬刪除並回傳被刪除的完整內容，不存在 → NOT_FOUND。
  */
 import { randomBytes } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { monthRange, todayInTaipei } from '../domain/date-utils';
+import { isValidDateOnly, monthRange, todayInTaipei } from '../domain/date-utils';
 import type { EntryType, Ledger } from '../domain/enums';
 import { DomainError } from '../domain/errors';
 import type { PickPayload } from '../domain/postback-codec';
@@ -53,7 +60,10 @@ import {
 import { PostbackTokenRepository } from '../repositories/postback-token-repository';
 import {
   TransactionRepository,
+  type CategorySearchTotal,
   type TransactionDetail,
+  type TransactionSearchFilter,
+  type TransactionSearchResult,
   type TransactionSummary,
   type TransactionUpdate,
 } from '../repositories/transaction-repository';
@@ -167,7 +177,37 @@ export type CompletePickResult =
   /** 分類存在但帳本或收支與 payload 不符 */
   | { kind: 'categoryMismatch' };
 
-export type { TransactionDetail, TransactionSummary };
+export type {
+  TransactionDetail,
+  TransactionSearchFilter,
+  TransactionSearchResult,
+  TransactionSummary,
+};
+
+/** search 預設與上限筆數。 */
+export const SEARCH_DEFAULT_LIMIT = 50;
+export const SEARCH_MAX_LIMIT = 200;
+
+/** search 的結果：除統計外，另標示 items 是否被 limit 截斷。 */
+/** 依分類的統計（附分類名稱）。 */
+export interface SearchCategoryTotal extends CategorySearchTotal {
+  categoryName: string;
+}
+
+export interface SearchTransactionsResult extends Omit<TransactionSearchResult, 'byCategory'> {
+  /** 依金額由大到小；不受 limit 影響 */
+  byCategory: SearchCategoryTotal[];
+  limit: number;
+  truncated: boolean;
+}
+
+/** 部分更新的欄位（省略 = 不變；note 傳 null = 清除備註）。 */
+export type TransactionPatch = Partial<TransactionUpdate>;
+
+export interface UpdatePartialResult {
+  before: TransactionDetail;
+  after: TransactionDetail;
+}
 
 /** LIFF 表單的記帳輸入（全欄位；已由 http schema 驗證格式）。 */
 export type FormTransactionInput = TransactionUpdate;
@@ -596,6 +636,105 @@ export class TransactionService {
    */
   listByMonth(ledger: Ledger, month: string): Promise<TransactionDetail[]> {
     return this.transactions.listByDateRange(ledger, monthRange(month));
+  }
+
+  /**
+   * 彈性條件查詢（日期新到舊、同日 id 大到小）。統計不受 limit 影響。
+   * @throws DomainError INVALID_ARGUMENT（日期格式不合法、from 晚於 to、minAmount 大於 maxAmount、limit 超出範圍）
+   */
+  async search(
+    filter: TransactionSearchFilter,
+    limit: number = SEARCH_DEFAULT_LIMIT,
+  ): Promise<SearchTransactionsResult> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_MAX_LIMIT) {
+      throw new DomainError('INVALID_ARGUMENT', `limit 必須為 1 到 ${SEARCH_MAX_LIMIT} 的整數`);
+    }
+    for (const key of ['from', 'to'] as const) {
+      const value = filter[key];
+      if (value !== undefined && !isValidDateOnly(value)) {
+        throw new DomainError('INVALID_ARGUMENT', `${key} 必須為合法的 YYYY-MM-DD 日期`);
+      }
+    }
+    if (filter.from !== undefined && filter.to !== undefined && filter.from > filter.to) {
+      throw new DomainError('INVALID_ARGUMENT', '起日（from）不可晚於迄日（to）');
+    }
+    if (
+      filter.minAmount !== undefined &&
+      filter.maxAmount !== undefined &&
+      filter.minAmount > filter.maxAmount
+    ) {
+      throw new DomainError(
+        'INVALID_ARGUMENT',
+        '最小金額（minAmount）不可大於最大金額（maxAmount）',
+      );
+    }
+    // 不合法的分類 id 不可能有紀錄：直接回空結果（不把超出 int4 的值送進資料庫）
+    if (filter.categoryId !== undefined && !isValidRecordId(filter.categoryId)) {
+      return {
+        items: [],
+        totalCount: 0,
+        totalAmount: 0,
+        byEntryType: { expense: { count: 0, amount: 0 }, income: { count: 0, amount: 0 } },
+        byCategory: [],
+        limit,
+        truncated: false,
+      };
+    }
+
+    const result = await this.transactions.search(filter, limit);
+    const names = await this.categories.findNamesByIds(
+      result.byCategory.map((total) => total.categoryId),
+    );
+    return {
+      ...result,
+      byCategory: result.byCategory.map((total) => ({
+        ...total,
+        // categoryId 有 FK 約束，正常情況必有名稱；防禦性以 id 字串代替（同 ReportService）
+        categoryName: names.get(total.categoryId) ?? `#${total.categoryId}`,
+      })),
+      limit,
+      truncated: result.totalCount > result.items.length,
+    };
+  }
+
+  /**
+   * 取單筆完整紀錄。
+   * @throws DomainError NOT_FOUND
+   */
+  async getDetailById(id: number): Promise<TransactionDetail> {
+    const found = isValidRecordId(id) ? await this.transactions.findDetailById(id) : null;
+    if (!found) throw new DomainError('NOT_FOUND', TRANSACTION_NOT_FOUND_MESSAGE);
+    return found;
+  }
+
+  /**
+   * 部分更新：以現有紀錄為底合併 patch，再走 updateFromForm（分類存在且與帳本、收支一致）。
+   * source 不變；任何檢查失敗皆不寫入。
+   * @throws DomainError NOT_FOUND（紀錄或分類不存在）、CATEGORY_MISMATCH
+   */
+  async updatePartial(id: number, patch: TransactionPatch): Promise<UpdatePartialResult> {
+    const before = await this.getDetailById(id);
+    const merged: FormTransactionInput = {
+      ledger: patch.ledger ?? before.ledger,
+      entryType: patch.entryType ?? before.entryType,
+      item: patch.item ?? before.item,
+      amount: patch.amount ?? before.amount,
+      categoryId: patch.categoryId ?? before.categoryId,
+      occurredOn: patch.occurredOn ?? before.occurredOn,
+      note: patch.note === undefined ? before.note : patch.note,
+    };
+    const after = await this.updateFromForm(id, merged);
+    return { before, after };
+  }
+
+  /**
+   * 硬刪除並回傳被刪除的完整內容。
+   * @throws DomainError NOT_FOUND（紀錄不存在，含重複刪除）
+   */
+  async deleteDetailed(id: number): Promise<TransactionDetail> {
+    const deleted = isValidRecordId(id) ? await this.transactions.deleteDetailedById(id) : null;
+    if (!deleted) throw new DomainError('NOT_FOUND', TRANSACTION_NOT_FOUND_MESSAGE);
+    return deleted;
   }
 
   /**

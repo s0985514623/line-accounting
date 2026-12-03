@@ -19,6 +19,22 @@ const postgresUrl = requiredString.refine((value) => {
   }
 });
 
+/** MCP_API_TOKEN 最短長度（字元）。 */
+export const MCP_API_TOKEN_MIN_LENGTH = 32;
+
+/**
+ * 選填的 MCP Bearer token：未設定或空字串（.env 只留 `MCP_API_TOKEN=`）→ undefined（/mcp 不掛載）；
+ * 有值時必須為至少 32 個可見 ASCII 字元（不含空白，才能放進 `Authorization: Bearer <token>`）。
+ */
+const optionalMcpToken = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z
+    .string()
+    .min(MCP_API_TOKEN_MIN_LENGTH)
+    .regex(/^[\x21-\x7E]+$/)
+    .optional(),
+);
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
@@ -30,6 +46,7 @@ const EnvSchema = z.object({
   LINE_LOGIN_CHANNEL_ID: requiredString,
   LIFF_ID: requiredString,
   LINE_OWNER_USER_ID: z.string().regex(/^U[0-9a-f]{32}$/),
+  MCP_API_TOKEN: optionalMcpToken,
 });
 
 export type Env = z.infer<typeof EnvSchema>;
@@ -86,6 +103,8 @@ export interface AppConfig {
   lineLoginChannelId: string;
   appBaseUrl: string;
   logLevel: string;
+  /** 遠端 MCP 端點（/mcp）的 Bearer token；未設定時不掛載 /mcp */
+  mcpApiToken?: string;
 }
 
 export function toAppConfig(env: Env): AppConfig {
@@ -96,5 +115,6 @@ export function toAppConfig(env: Env): AppConfig {
     lineLoginChannelId: env.LINE_LOGIN_CHANNEL_ID,
     appBaseUrl: env.APP_BASE_URL.replace(/\/+$/, ''),
     logLevel: env.LOG_LEVEL,
+    ...(env.MCP_API_TOKEN === undefined ? {} : { mcpApiToken: env.MCP_API_TOKEN }),
   };
 }

@@ -140,6 +140,81 @@ export interface DateOnlyRange {
   endExclusive: string;
 }
 
+/** 彈性查詢條件（全部選填；未提供 = 不限）。日期為 'YYYY-MM-DD'，金額為含頭尾的閉區間。 */
+export interface TransactionSearchFilter {
+  /** 起日（含） */
+  from?: string;
+  /** 迄日（含） */
+  to?: string;
+  ledger?: Ledger;
+  entryType?: EntryType;
+  categoryId?: number;
+  /** 不分大小寫比對 item 或 note 的子字串 */
+  keyword?: string;
+  minAmount?: number;
+  maxAmount?: number;
+}
+
+/** 依收支彙總的筆數與金額。 */
+export interface EntryTypeTotals {
+  count: number;
+  amount: number;
+}
+
+/** 依分類（含帳本、收支）彙總的筆數與金額。 */
+export interface CategorySearchTotal {
+  categoryId: number;
+  ledger: Ledger;
+  entryType: EntryType;
+  count: number;
+  amount: number;
+}
+
+/** 查詢結果：items 受 limit 限制；統計以完整符合條件的資料計算。 */
+export interface TransactionSearchResult {
+  items: TransactionDetail[];
+  totalCount: number;
+  totalAmount: number;
+  byEntryType: Record<EntryType, EntryTypeTotals>;
+  /** 依金額由大到小（同金額依 categoryId 升冪） */
+  byCategory: CategorySearchTotal[];
+}
+
+/**
+ * Prisma 的 contains 直接組成 `ILIKE '%value%'`，不會跳脫萬用字元；
+ * 以 PostgreSQL LIKE 預設跳脫字元（反斜線）跳脫 \、%、_，讓關鍵字一律視為字面文字。
+ */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+function toSearchWhere(filter: TransactionSearchFilter): Prisma.TransactionWhereInput {
+  const where: Prisma.TransactionWhereInput = {};
+  if (filter.ledger !== undefined) where.ledger = filter.ledger;
+  if (filter.entryType !== undefined) where.entryType = filter.entryType;
+  if (filter.categoryId !== undefined) where.categoryId = filter.categoryId;
+  if (filter.from !== undefined || filter.to !== undefined) {
+    where.occurredOn = {
+      ...(filter.from === undefined ? {} : { gte: parseDateOnly(filter.from) }),
+      ...(filter.to === undefined ? {} : { lte: parseDateOnly(filter.to) }),
+    };
+  }
+  if (filter.minAmount !== undefined || filter.maxAmount !== undefined) {
+    where.amount = {
+      ...(filter.minAmount === undefined ? {} : { gte: filter.minAmount }),
+      ...(filter.maxAmount === undefined ? {} : { lte: filter.maxAmount }),
+    };
+  }
+  if (filter.keyword !== undefined) {
+    const keyword = escapeLikePattern(filter.keyword);
+    where.OR = [
+      { item: { contains: keyword, mode: 'insensitive' } },
+      { note: { contains: keyword, mode: 'insensitive' } },
+    ];
+  }
+  return where;
+}
+
 /** Prisma「操作的紀錄不存在」（delete / update 找不到列）。 */
 function isRecordNotFound(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
@@ -202,6 +277,72 @@ export class TransactionRepository {
       select: DETAIL_SELECT,
     });
     return rows.map(toDetail);
+  }
+
+  /**
+   * 彈性查詢：items 依日期新到舊、同日 id 大到小，最多 limit 筆；
+   * 統計（依分類 groupBy，再加總出依收支與總計）以同一組條件的完整資料在資料庫端計算，不受 limit 影響。
+   */
+  async search(filter: TransactionSearchFilter, limit: number): Promise<TransactionSearchResult> {
+    const where = toSearchWhere(filter);
+    const [rows, groups] = await Promise.all([
+      this.db.transaction.findMany({
+        where,
+        orderBy: [{ occurredOn: 'desc' }, { id: 'desc' }],
+        take: limit,
+        select: DETAIL_SELECT,
+      }),
+      this.db.transaction.groupBy({
+        by: ['categoryId', 'ledger', 'entryType'],
+        where,
+        _count: { _all: true },
+        _sum: { amount: true },
+        orderBy: [{ _sum: { amount: 'desc' } }, { categoryId: 'asc' }],
+      }),
+    ]);
+
+    const byCategory: CategorySearchTotal[] = groups.map((group) => ({
+      categoryId: group.categoryId,
+      ledger: group.ledger,
+      entryType: group.entryType,
+      count: group._count._all,
+      amount: group._sum.amount ?? 0,
+    }));
+    const byEntryType: Record<EntryType, EntryTypeTotals> = {
+      expense: { count: 0, amount: 0 },
+      income: { count: 0, amount: 0 },
+    };
+    for (const total of byCategory) {
+      byEntryType[total.entryType].count += total.count;
+      byEntryType[total.entryType].amount += total.amount;
+    }
+    return {
+      items: rows.map(toDetail),
+      totalCount: byEntryType.expense.count + byEntryType.income.count,
+      totalAmount: byEntryType.expense.amount + byEntryType.income.amount,
+      byEntryType,
+      byCategory,
+    };
+  }
+
+  /** 依 id 取完整紀錄（含分類名稱）；不存在回 null。 */
+  async findDetailById(id: number): Promise<TransactionDetail | null> {
+    const row = await this.db.transaction.findUnique({ where: { id }, select: DETAIL_SELECT });
+    return row ? toDetail(row) : null;
+  }
+
+  /**
+   * 以單一 DELETE 刪除並回傳被刪除列的完整內容（含分類名稱）。
+   * 紀錄不存在（P2025）回 null；其他例外原樣拋出。
+   */
+  async deleteDetailedById(id: number): Promise<TransactionDetail | null> {
+    try {
+      const row = await this.db.transaction.delete({ where: { id }, select: DETAIL_SELECT });
+      return toDetail(row);
+    } catch (error) {
+      if (isRecordNotFound(error)) return null;
+      throw error;
+    }
   }
 
   /** 依 id 取紀錄摘要；不存在回 null。 */

@@ -10,7 +10,7 @@
  * 依據：deployment-runbook.md §5.1、implementation-plan「錯誤處理登記表」config/env 列。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadEnv } from '../../../src/config/env';
+import { loadEnv, toAppConfig } from '../../../src/config/env';
 
 const REQUIRED_KEYS = [
   'DATABASE_URL',
@@ -171,5 +171,41 @@ describe('[Security] 錯誤訊息不得洩漏任何值', () => {
     expect(message).toContain('LIFF_ID');
     expect(message).not.toContain('channel-secret-value-1234');
     expect(message).not.toContain('access-token-value-5678');
+  });
+});
+
+describe('MCP_API_TOKEN（選填）', () => {
+  const VALID_TOKEN = 'a'.repeat(32);
+
+  it('未設定 → 通過，AppConfig 不含 mcpApiToken', () => {
+    const env = loadEnv(validEnv());
+    expect(env.MCP_API_TOKEN).toBeUndefined();
+    expect(toAppConfig(env)).not.toHaveProperty('mcpApiToken');
+  });
+
+  it('空字串（.env 只留 MCP_API_TOKEN=）→ 視為未設定', () => {
+    const env = loadEnv({ ...validEnv(), MCP_API_TOKEN: '' });
+    expect(env.MCP_API_TOKEN).toBeUndefined();
+    expect(toAppConfig(env).mcpApiToken).toBeUndefined();
+  });
+
+  it('32 字元以上 → 通過並帶入 AppConfig.mcpApiToken', () => {
+    const env = loadEnv({ ...validEnv(), MCP_API_TOKEN: VALID_TOKEN });
+    expect(toAppConfig(env).mcpApiToken).toBe(VALID_TOKEN);
+  });
+
+  it.each([
+    ['31 字元', 'b'.repeat(31)],
+    ['含空白', `${'c'.repeat(20)} ${'c'.repeat(20)}`],
+    ['含非 ASCII', `${'d'.repeat(32)}記帳`],
+  ])('%s → 拋錯，訊息只列 key 不含值', (_label, token) => {
+    let message = '';
+    try {
+      loadEnv({ ...validEnv(), MCP_API_TOKEN: token });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('MCP_API_TOKEN');
+    expect(message).not.toContain(token);
   });
 });

@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@line/bot-sdk": "11.4.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@prisma/client": "6.19.3",
     "express": "4.22.3",
     "helmet": "8.3.0",
